@@ -1,9 +1,9 @@
 #include <WiFi.h>
-#include <WebServer.h>
 #include "esp_camera.h"
+#include <WebServer.h>
 
 // ================= WIFI =================
-const char* ssid = "ESP32-FPV";
+const char* ssid = "ESP32-ROVER";
 const char* password = "12345678";
 
 WebServer server(80);
@@ -58,67 +58,73 @@ void initCamera() {
   config.xclk_freq_hz = 20000000;
   config.pixel_format = PIXFORMAT_JPEG;
 
-  config.frame_size = FRAMESIZE_QVGA;
+  config.frame_size = FRAMESIZE_QVGA; // estabilidad
   config.jpeg_quality = 12;
   config.fb_count = 2;
 
   esp_err_t err = esp_camera_init(&config);
 
   if (err != ESP_OK) {
-    Serial.printf("Camera error: 0x%x\n", err);
+    Serial.printf("Camera init failed: 0x%x\n", err);
     return;
   }
 
   Serial.println("Camera OK");
 }
 
-// STREAM MJPEG
-// -----------------
-
-void handleStream() {
+// ================= STREAM =================
+void handleJpgStream() {
 
   WiFiClient client = server.client();
 
-  if (!client) return;
+  String response = "HTTP/1.1 200 OK\r\n";
+  response += "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n";
+  server.sendContent(response);
 
-  client.print(
-    "HTTP/1.1 200 OK\r\n"
-    "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n"
-  );
-
-  while (client.connected()) {
+  while (true) {
 
     camera_fb_t * fb = esp_camera_fb_get();
-    if (!fb) continue;
+    if (!fb) break;
 
-    client.print("--frame\r\n");
-    client.print("Content-Type: image/jpeg\r\n\r\n");
+    server.sendContent("--frame\r\n");
+    server.sendContent("Content-Type: image/jpeg\r\n\r\n");
 
     client.write(fb->buf, fb->len);
-    client.print("\r\n");
+    server.sendContent("\r\n");
 
     esp_camera_fb_return(fb);
-  }
 
-  client.stop();
+    if (!client.connected()) break;
+  }
 }
 
-//PÁGINA WEB (FPV SIMPLE)
-// -----------------
-
+// ================= WEB PAGE =================
 void handleRoot() {
 
   String html = R"rawliteral(
 <!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<style>
-body { margin:0; background:black; }
-img { width:100%; }
-</style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { margin:0; background:black; text-align:center; }
+    img { width:100%; height:auto; }
+    .hud {
+      position:absolute;
+      top:10px;
+      left:10px;
+      color:lime;
+      font-family:monospace;
+      font-size:14px;
+    }
+  </style>
 </head>
 <body>
+
+<div class="hud">
+  ESP32 ROVER<br>
+  STATUS: LIVE
+</div>
 
 <img src="/stream">
 
@@ -129,25 +135,27 @@ img { width:100%; }
   server.send(200, "text/html", html);
 }
 
+// ================= SETUP =================
 void setup() {
 
   Serial.begin(115200);
 
   WiFi.softAP(ssid, password);
 
+  Serial.println();
+  Serial.print("IP: ");
   Serial.println(WiFi.softAPIP());
 
   initCamera();
 
   server.on("/", handleRoot);
-  server.on("/stream", handleStream);
+  server.on("/stream", handleJpgStream);
 
   server.begin();
 
-  Serial.println("FPV READY");
+  Serial.println("Server started");
 }
 
 void loop() {
-  // todo gestionado por WebServer
+  server.handleClient();
 }
-
